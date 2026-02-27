@@ -8,38 +8,30 @@
 > Важно: это не оригинальный репозиторий. Скрипты синхронизируются с upstream-проектом (https://github.com/Flowseal/zapret-discord-youtube) — версии и архив берутся из его релизов, ipset — из его служебных файлов. Этот репозиторий — упрощённая оболочка (launcher + автообновление) над upstream.
 
 ### Что делает
-- Запускает обход DPI (`general (ALT3).bat`) и затем Discord
 - Перед запуском: проверяет релиз на GitHub, при наличии — качает ZIP, распаковывает в корень и обновляет `version.txt`
 - После успешной распаковки — обновляет `lists/ipset-all.txt`
 - Удаляет временную папку `downloads` после успеха
+- Открывает список доступных батников для запуска обхода
+- После выбора запускает обход DPI и затем Discord
 
 ### Требования
 - Windows 10/11 (админ-права желательны для корректной работы драйверов)
 - PowerShell 5+ (входит в Windows)
 - `curl.exe` (есть в Windows 10/11; при отсутствии будет использован PowerShell)
+- Приложение Discord (опционально)
 
 ### Быстрый старт
 1. Распакуй релиз в папку (без кириллицы и пробелов — предпочтительно)
 2. Запусти `discord.bat`
 3. Подожди, пока батник скачает нужные файлы Запрета с репозитория.
-4. Как скачивание закончится, начнется запуск Запрета и Discord из стандартной папки установки.
-
-Если `general (ALT3).bat` перестал работать или его нет:
-- Проще и быстрее поменять имя запускаемого батника в лаунчере `discord.bat`
-- Открой `discord.bat`, в поиске найди и замени все "general (ALT3).bat" на нужный файл, например:
-  ```bat
-  if exist "general (ALT3).bat" (
-      start "general-alt" /min "general (ALT3).bat"
-      timeout /t 8 /nobreak > nul
-      powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process ^| Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -like '*general (ALT3).bat*' } ^| ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }"
-  )
-  ```
+4. Как скачивание закончится, откроется список доступных в репозитории батников для обхода. Выбирай любой!
 
 ### Основные файлы
 - `discord.bat`
   - `call update_checker.bat auto`
-  - Обновление (при наличии), затем старт `general (ALT3).bat`, пауза 8 сек и закрытие окна `general`
-  - Запуск Discord из стандартных мест
+  - Обновление (при наличии), затем составление списка батников
+  - Запуск выбранного обхода в отдельном окне
+  - Запуск Update.exe из %LOCALAPPDATA%/Discord
 
 - `update_checker.bat`
   - Сравнение `version.txt` (локально) и версии на GitHub
@@ -58,10 +50,7 @@
 3) Запуск `general (ALT3).bat`, ожидание 8 сек, закрытие окна `general` (не `winws.exe`), старт Discord
 
 ### Команды
-Запуск в «авто»-режиме без вопросов:
-```bat
-discord.bat
-```
+
 Прямая проверка/обновление без запуска Discord:
 ```bat
 update_checker.bat auto
@@ -77,7 +66,7 @@ update_checker.bat auto
 
 ### Безопасность
 - Секретов в репозитории нет
-- Скачивание релизов и ipset — с официального GitHub
+- Скачивание релизов и ipset — с официального GitHub-репозитория
 
 ### Где править
 - Таймаут закрытия окна `general` — в `discord.bat` (`timeout /t 8`)
