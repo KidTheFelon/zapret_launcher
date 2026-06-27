@@ -1,283 +1,221 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 > nul
-
+title Zapret Custom Updater
+rem =====================
 rem Configuration
+rem =====================
 set "GITHUB_VERSION_URL=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
 set "GITHUB_RELEASE_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/tag/"
 set "GITHUB_DOWNLOAD_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/latest/download/zapret-discord-youtube-"
 set "GITHUB_VERSION_FILE_URL=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
-set "DOWNLOAD_DIR=%~dp0downloads"
-set "VERSION_FILE=%DOWNLOAD_DIR%\version.txt"
-set "LOCAL_VERSION_FILE=%~dp0version.txt"
 
-rem Creating download folder
+set "BASE_DIR=%~dp0"
+if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
+set "DOWNLOAD_DIR=%BASE_DIR%\downloads"
+set "STAGING_DIR=%DOWNLOAD_DIR%\extract"
+
+set "VERSION_FILE=%DOWNLOAD_DIR%\version.txt"
+set "LOCAL_VERSION_FILE=%BASE_DIR%\version.txt"
+
 if not exist "%DOWNLOAD_DIR%" mkdir "%DOWNLOAD_DIR%"
 
-rem Getting local version
-echo Checking for updates...
+echo Проверяю обновления Запрета...
 
-rem Reading local version from file
+set "FRESH_INSTALL=0"
+
+if not exist "%BASE_DIR%\bin" set "FRESH_INSTALL=1"
+if not exist "%BASE_DIR%\config" set "FRESH_INSTALL=1"
+
+rem =====================
+rem Local version
+rem =====================
 if exist "%LOCAL_VERSION_FILE%" (
-    echo [INFO] Reading local version from file
     for /f "delims=" %%A in ('type "%LOCAL_VERSION_FILE%"') do set "LOCAL_VERSION=%%A"
 ) else (
-    echo [WARNING] Local version file not found, creating default
     echo 1.0.0 > "%LOCAL_VERSION_FILE%"
     set "LOCAL_VERSION=1.0.0"
 )
 
-rem Cleaning local version from extra characters
 set "LOCAL_VERSION=%LOCAL_VERSION: =%"
 set "LOCAL_VERSION=%LOCAL_VERSION:`r=%"
 set "LOCAL_VERSION=%LOCAL_VERSION:`n=%"
 
-rem Network diagnostics
-echo [DIAGNOSTICS] Testing network connectivity...
-ping -n 1 8.8.8.8 >nul 2>&1
-if !errorlevel! neq 0 (
-    echo [WARNING] No internet connection detected
-)
+rem =====================
+rem Remote version
+rem =====================
+echo [DOWNLOAD] Сверяю локальную версию с GitHub...
 
-rem Downloading current version from GitHub
-echo [DOWNLOAD] Downloading current version from GitHub...
 if exist "%SystemRoot%\System32\curl.exe" (
-    curl -L --connect-timeout 10 --max-time 30 -o "%VERSION_FILE%" "%GITHUB_VERSION_FILE_URL%" >nul 2>&1
-) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$url='%GITHUB_VERSION_FILE_URL%';$out='%VERSION_FILE%';try{Invoke-WebRequest -Uri $url -OutFile $out -TimeoutSec 15 -UseBasicParsing ^| Out-Null}catch{Write-Host '[ERROR] Network timeout or blocked'; exit 1}"
-
+    curl -L -o "%VERSION_FILE%" "%GITHUB_VERSION_FILE_URL%" >nul 2>&1
 )
 
-rem Reading version from downloaded file or from GitHub
 if exist "%VERSION_FILE%" (
-    echo [INFO] Using downloaded version file
     for /f "delims=" %%A in ('type "%VERSION_FILE%"') do set "GITHUB_VERSION=%%A"
 ) else (
-    echo [INFO] Downloading version from GitHub directly
-    for /f "delims=" %%A in ('powershell -command "try{(Invoke-WebRequest -Uri \"%GITHUB_VERSION_URL%\" -Headers @{\"Cache-Control\"=\"no-cache\"} -TimeoutSec 15 -UseBasicParsing).Content.Trim()}catch{Write-Host '[ERROR] GitHub blocked or timeout'; exit 1}" 2^>nul') do set "GITHUB_VERSION=%%A"
+    for /f "delims=" %%A in ('powershell -command "(Invoke-WebRequest -Uri \"%GITHUB_VERSION_URL%\").Content.Trim()" 2^>nul') do set "GITHUB_VERSION=%%A"
 )
 
-rem Error handling
 if not defined GITHUB_VERSION (
-    echo [ERROR] Failed to fetch version from GitHub
-    if "%1"=="silent" exit /b 1
+    call ;PrintRed "[ERROR] Значение версии не было найдено!"
     pause
     exit /b 1
 )
 
-rem Cleaning version from extra characters
 set "GITHUB_VERSION=%GITHUB_VERSION: =%"
 set "GITHUB_VERSION=%GITHUB_VERSION:`r=%"
 set "GITHUB_VERSION=%GITHUB_VERSION:`n=%"
 
-echo [INFO] Local version: %LOCAL_VERSION%
-echo [INFO] GitHub version: %GITHUB_VERSION%
-
-rem Version comparison
 if "%LOCAL_VERSION%"=="%GITHUB_VERSION%" (
-    echo [INFO] Latest version already installed: %LOCAL_VERSION%
-    if exist "%DOWNLOAD_DIR%" (
-        echo [CLEANUP] Removing downloads folder: %DOWNLOAD_DIR%
-        rmdir /s /q "%DOWNLOAD_DIR%"
-    )
-    if "%1"=="silent" exit /b 0
-    if "%1"=="auto" exit /b 0
+	call :PrintGreen "	[INFO] На компе: %LOCAL_VERSION%"
+	call :PrintGreen "	[INFO] На GitHub: %GITHUB_VERSION%"
+	) else (
+	call :PrintYellow "	[INFO] На компе: %LOCAL_VERSION%"
+	call :PrintYellow "	[INFO] На GitHub: %GITHUB_VERSION%"
+	)
+
+if "%LOCAL_VERSION%"=="%GITHUB_VERSION%" (
+    call :PrintGreen "[OK] Все в порядке, можешь запускать Discord.bat!"
+    rmdir /s /q "%DOWNLOAD_DIR%" >nul 2>&1
+
+    if /i "%~1"=="auto" exit /b 0
+
     pause
     exit /b 0
 )
 
-echo [UPDATE] New version available: %GITHUB_VERSION%
-echo [INFO] Current version: %LOCAL_VERSION%
-echo [INFO] Release page: %GITHUB_RELEASE_URL%%GITHUB_VERSION%
+call :PrintYellow "[UPDATE] Новая версия найдена: %GITHUB_VERSION%"
 
-rem Working modes
-if "%1"=="auto" goto auto_download
-if "%1"=="silent" goto silent_mode
-goto interactive_mode
-
-:auto_download
-echo [AUTO] Downloading update automatically...
-call :download_update
-exit /b 0
-
-rem =====================
-rem Stop conflicting services and processes (WinDivert, GoodbyeDPI, winws)
-rem =====================
-:stop_conflicting
-echo [STOP] Stopping conflicting services/processes...
-sc stop "WinDivert" >nul 2>&1
-sc stop "WinDivert14" >nul 2>&1
-sc stop "GoodbyeDPI" >nul 2>&1
-taskkill /IM winws.exe /F >nul 2>&1
-taskkill /IM WinDivert.exe /F >nul 2>&1
-timeout /t 1 >nul 2>&1
-sc query "WinDivert" >nul 2>&1 && sc delete "WinDivert" >nul 2>&1
-sc query "WinDivert14" >nul 2>&1 && sc delete "WinDivert14" >nul 2>&1
-sc query "GoodbyeDPI" >nul 2>&1 && sc delete "GoodbyeDPI" >nul 2>&1
-exit /b 0
-
-rem =====================
-rem IPSET update (only after successful extraction)
-rem =====================
-:ipset_update
-set "LIST_FILE=%~dp0lists\ipset-all.txt"
-set "IPSET_URL=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt"
-if exist "%SystemRoot%\System32\curl.exe" (
-    curl -L -o "%LIST_FILE%" "%IPSET_URL%" >nul 2>&1
-) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$url='%IPSET_URL%';$out='%LIST_FILE%';$dir=[System.IO.Path]::GetDirectoryName($out);if(-not(Test-Path -LiteralPath $dir)){New-Item -ItemType Directory -Path $dir | Out-Null};$res=Invoke-WebRequest -Uri $url -TimeoutSec 10 -UseBasicParsing; if($res.StatusCode -eq 200){$res.Content | Out-File -FilePath $out -Encoding UTF8}else{exit 1}"
-)
-if !errorlevel! neq 0 (
-    echo [WARN] ipset update failed (network or write error)
-) else (
-    echo [SUCCESS] ipset list updated: %LIST_FILE%
-)
-exit /b 0
-
-rem =====================
-rem Fallback: Expand-Archive for ZIP (works when Shell handler fails)
-rem =====================
-:fallback_extract_zip
-set "_ARCHIVE=%~1"
-set "_TARGET=%~2"
-echo [FALLBACK] Using Expand-Archive
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop';$src=[System.IO.Path]::GetFullPath('%_ARCHIVE%');$dst=[System.IO.Path]::GetFullPath('%_TARGET%');if(-not(Test-Path -LiteralPath $dst)){New-Item -ItemType Directory -Path $dst | Out-Null};Expand-Archive -Path $src -DestinationPath $dst -Force;"
-exit /b %errorlevel%
-
-:silent_mode
-echo [SILENT] Update available but not downloading
-exit /b 2
-
-:interactive_mode
 echo.
-set "CHOICE="
-set /p "CHOICE=Download update? (Y/N) [Y]: "
-if "%CHOICE%"=="" set "CHOICE=Y"
-if /i "%CHOICE%"=="y" set "CHOICE=Y"
+echo.
 
-if /i "%CHOICE%"=="Y" (
-    call :download_update
-) else (
-    echo Update cancelled
-    pause
-)
-exit /b 0
+rem =====================
+rem Mode switch
+rem =====================
 
-:download_update
-echo [DOWNLOAD] Starting download...
+if "%1"=="auto" goto download
+if "%1"=="silent" exit /b 0
 
-rem Skipping version file update here; version will be written after successful extraction
+set /p CH=Загрузить обновление? (Y/N, Enter=N): 
+if not defined CH exit /b 0
+set "CH=%CH: =%"
+if /i "%CH%" neq "Y" exit /b 0
 
-rem Downloading main archive
-echo [DOWNLOAD] Downloading main archive...
-set "ARCHIVE_PATH=%DOWNLOAD_DIR%\zapret-discord-youtube-%GITHUB_VERSION%.zip"
-set "EXTRACT_DIR=%~dp0"
+goto download
+
+rem =====================
+rem Download
+rem =====================
+:download
+cls
+
+set "ARCHIVE=%DOWNLOAD_DIR%\update.zip"
+
+call :PrintYellow "[DOWNLOAD] Загружаю архив..."
+
 if exist "%SystemRoot%\System32\curl.exe" (
-    curl -L --connect-timeout 15 --max-time 120 -o "%ARCHIVE_PATH%" "%GITHUB_DOWNLOAD_URL%%GITHUB_VERSION%.zip"
-    if !errorlevel!==0 (
-        echo [SUCCESS] Downloaded to: %ARCHIVE_PATH%
-        echo [EXTRACT] Extracting to: %EXTRACT_DIR%
-        call :extract_archive "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-        if !errorlevel! neq 0 (
-            echo [WARN] Extraction failed. Stopping services and retrying...
-            call :stop_conflicting
-            call :extract_archive "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-            if !errorlevel! neq 0 (
-                echo [WARN] Retry failed. Trying ZIP fallback extractor...
-                call :fallback_extract_zip "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-                if !errorlevel! neq 0 (
-                    echo [ERROR] Extraction failed after all attempts
-                    if exist "%TEMP%\update_checker_extract_error.log" (
-                        echo [DETAILS]
-                        type "%TEMP%\update_checker_extract_error.log"
-                    )
-                    exit /b 1
-                )
-            )
-        )
-        echo [SUCCESS] Extraction completed
-        call :ipset_update
-        echo %GITHUB_VERSION% > "%LOCAL_VERSION_FILE%"
-        echo [SUCCESS] Local version updated to: %GITHUB_VERSION%
-        if exist "%DOWNLOAD_DIR%" (
-            echo [CLEANUP] Removing downloads folder: %DOWNLOAD_DIR%
-            rmdir /s /q "%DOWNLOAD_DIR%"
-        )
-    ) else (
-        echo [ERROR] Download failed with curl
-        exit /b 1
-    )
+    curl -L --progress-bar --retry 5 --retry 5 --retry-all-errors --connect-timeout 10 --max-time 300 --fail -o "%ARCHIVE%" "%GITHUB_DOWNLOAD_URL%%GITHUB_VERSION%.zip"
 ) else (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$url='%GITHUB_DOWNLOAD_URL%%GITHUB_VERSION%.zip';$out='%ARCHIVE_PATH%';try{$res=Invoke-WebRequest -Uri $url -OutFile $out -TimeoutSec 60 -UseBasicParsing;if($res.StatusCode -eq 200){Write-Host '[SUCCESS] Downloaded to:' $out}else{Write-Host '[ERROR] HTTP' $res.StatusCode; exit 1}}catch{Write-Host '[ERROR] Download timeout or blocked'; exit 1}"
-    
-    if !errorlevel! neq 0 (
-        echo [ERROR] Download failed with PowerShell
-        exit /b 1
-    )
-    echo [EXTRACT] Extracting to: %EXTRACT_DIR%
-    call :extract_archive "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-    if !errorlevel! neq 0 (
-        echo [WARN] Extraction failed. Stopping services and retrying...
-        call :stop_conflicting
-        call :extract_archive "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-        if !errorlevel! neq 0 (
-            echo [WARN] Retry failed. Trying ZIP fallback extractor...
-            call :fallback_extract_zip "%ARCHIVE_PATH%" "%EXTRACT_DIR%"
-            if !errorlevel! neq 0 (
-                echo [ERROR] Extraction failed after all attempts
-                if exist "%TEMP%\update_checker_extract_error.log" (
-                    echo [DETAILS]
-                    type "%TEMP%\update_checker_extract_error.log"
-                )
-                exit /b 1
-            )
-        )
-    )
-    echo [SUCCESS] Extraction completed
-    call :ipset_update
-    echo %GITHUB_VERSION% > "%LOCAL_VERSION_FILE%"
-    echo [SUCCESS] Local version updated to: %GITHUB_VERSION%
-    if exist "%DOWNLOAD_DIR%" (
-        echo [CLEANUP] Removing downloads folder: %DOWNLOAD_DIR%
-        rmdir /s /q "%DOWNLOAD_DIR%"
-    )
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri '%GITHUB_DOWNLOAD_URL%%GITHUB_VERSION%.zip' -OutFile '%ARCHIVE%'"
 )
 
-rem Opening download folder
-if "%2"=="open" (
-    start "" "%DOWNLOAD_DIR%"
+if errorlevel 1 (
+    call :PrintRed "		[ERROR] Загрузка завершилась неудачей."
+    exit /b 1
 )
 
-goto :eof
+if not exist "%ARCHIVE%" (
+    call :PrintRed "		[ERROR] Загрузка завершилась неудачей."
+    pause
+    exit /b 1
+)
+
+call :PrintYellow "[EXTRACT] Распаковываю..."
+
+if exist "%STAGING_DIR%" rmdir /s /q "%STAGING_DIR%"
+mkdir "%STAGING_DIR%"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+"Expand-Archive -Path '%ARCHIVE%' -DestinationPath '%STAGING_DIR%' -Force"
+
+if errorlevel 1 (
+    call :PrintRed "		[ERROR] Не получилось распаковать."
+    pause
+    exit /b 1
+)
 
 rem =====================
-rem Extraction function(s) - Pure PowerShell, no external tools
+rem Find wrapper folder
 rem =====================
-:extract_archive
-set "_ARCHIVE=%~1"
-set "_TARGET=%~2"
 
-if not exist "%_ARCHIVE%" (
-    echo [ERROR] Archive not found: %_ARCHIVE%
-    exit /b 2
-)
+set "ROOT="
 
-rem Determining archive type by extension
-set "_EXT=%~x1"
-set "_EXT=%_EXT:.=%"
-
-if /i "%_EXT%"=="zip" (
-    echo [EXTRACT] Using Shell.Application for ZIP (Unicode-safe)
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop';$src=[System.IO.Path]::GetFullPath('%_ARCHIVE%');$dst=[System.IO.Path]::GetFullPath('%_TARGET%');$log=[System.IO.Path]::Combine($env:TEMP,'update_checker_extract_error.log');if(Test-Path $log){Remove-Item -Force $log -ErrorAction SilentlyContinue};if(-not(Test-Path -LiteralPath $dst)){New-Item -ItemType Directory -Path $dst | Out-Null};try{$sh=New-Object -ComObject Shell.Application;$dstFld=$sh.NameSpace($dst);if($null -eq $dstFld){throw 'Destination not accessible'};$srcFld=$sh.NameSpace($src);if($null -eq $srcFld){throw 'ZIP shell handler not available'};$flags=0x10+0x04+0x100+0x200+0x400;$dstFld.CopyHere($srcFld.Items(),$flags);$deadline=(Get-Date).AddSeconds(90);Start-Sleep -Milliseconds 300;while((Get-Date) -lt $deadline){if($dstFld.Items().Count -gt 0){break};Start-Sleep -Milliseconds 300};$expected=Join-Path $dst 'bin\\WinDivert.dll';if(-not(Test-Path -LiteralPath $expected)){'Extraction seems incomplete or blocked. Check file locks/permissions.' | Out-File -FilePath $log -Encoding UTF8;exit 8};exit 0}catch{$_.ToString() | Out-File -FilePath $log -Encoding UTF8;if($_.Exception -is [System.UnauthorizedAccessException]){exit 5}elseif($_.Exception -is [System.IO.IOException]){exit 6}else{exit 7}}"
-)
-
-if not !errorlevel!==0 (
-    echo [ERROR] PowerShell extraction failed
-    if exist "%TEMP%\update_checker_extract_error.log" (
-        echo [DETAILS]
-        type "%TEMP%\update_checker_extract_error.log"
+for /f "delims=" %%F in ('dir "%STAGING_DIR%\bin" /s /b /ad 2^>nul') do (
+    for %%D in ("%%F\..") do (
+        set "ROOT=%%~fD"
+        goto :found
     )
-    exit /b 3
 )
+
+:found
+if not defined ROOT (
+    call :PrintRed "		[ERROR] Не удалось найти корневую папку с файлами"
+    exit /b 1
+)
+
+echo [INFO] Корневая папка: !ROOT!
+
+rem =====================
+rem CMD-only deploy (NO PowerShell)
+rem =====================
+set "DEST=%BASE_DIR%"
+
+robocopy "!ROOT!" "%DEST%" /E /NFL /NDL /NJH /NJS /NP
+
+if errorlevel 8 (
+    call :PrintRed "		[ERROR] Не получилось скопировать..."
+    pause
+    exit /b 1
+)
+
+rem =====================
+rem Cleanup
+rem =====================
+rmdir /s /q "%STAGING_DIR%"
+del /f /q "%ARCHIVE%" >nul 2>&1
+
+cls
+
+echo.
+echo.
+echo.
+echo.
+
+call :PrintGreen "[DONE] Запрет обновлен до версии %GITHUB_VERSION%"
+
+echo %GITHUB_VERSION% > "%LOCAL_VERSION_FILE%"
+
+rmdir /s /q "%DOWNLOAD_DIR%" >nul 2>&1
+
+if /i "%~1"=="auto" exit /b 0
+
+pause
+
+:PrintGreen
+powershell -NoProfile -Command "Write-Host \"%~1\" -ForegroundColor Green"
+exit /b
+
+:PrintRed
+powershell -NoProfile -Command "Write-Host \"%~1\" -ForegroundColor Red"
+exit /b
+
+:PrintYellow
+powershell -NoProfile -Command "Write-Host \"%~1\" -ForegroundColor Yellow"
+exit /b
+
+:center
+powershell -NoProfile -Command ^"$w=[Console]::WindowWidth; ^$t='%~1'; ^$p=[Math]::Max(0,($w-$t.Length)/2); ^(' '*$p)+$t"
+exit /b
 
 exit /b 0
+

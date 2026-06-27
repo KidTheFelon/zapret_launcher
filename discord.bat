@@ -15,8 +15,8 @@ for %%f in ("%scripts_folder%*.bat") do (
         if /i not "%%~nxf"=="update_checker.bat" (
              if /i not "%%~nxf"=="service.bat" (
                   set /a count+=1
-                  set "script[!count!]=%%f"          !полный путь к файлу
-                  set "script_name[!count!]=%%~nxf"  !имя файла для отображения
+                  set "script[!count!]=%%f"
+                  set "script_name[!count!]=%%~nxf"  
 	set "script_type[!count!]=обычный"
                   )
              )
@@ -73,19 +73,34 @@ REM Проверка, что введено корректное число
 set /a num=choice 2>nul
 if %num% equ %choice% if %num% geq 1 if %num% leq %count% (
         if "!script_type[%num%]!"=="обычный" (
-            cls
-            echo Запуск !script_name[%num%]!...
-            REM Запуск в текущем окне (флаг /b) и немедленное завершение главного батника
-            start "!script_name[%num%]!" cmd /c "!script[%num%]!"
+               cls
+        echo Запуск !script_name[%num%]!...
+        
+        REM Запрос о запуске Discord
+        echo.
+        echo ----------------------------------------
+        set /p run_discord="Запустить Discord после выполнения скрипта? (y/N): "
+        echo ----------------------------------------
+        echo.
+        
+        REM Запуск скрипта в новом окне
+        start "!script_name[%num%]!" cmd /c "!script[%num%]!"
+        
+        if /i "!run_discord!"=="y" (
+            echo Ожидание 8 секунд перед запуском Discord...
             timeout /t 8 /nobreak > nul
             call :start_discord
-            exit
-         ) else (
-                 cls
-        	echo Запуск !script_name[%num%]!...
-        	start "" /wait "!script[%num%]!"
-                 goto menu
-         )
+        ) else (
+            echo Discord запускаться не будет.
+            timeout /t 3 /nobreak > nul
+        )
+        exit
+    ) else (
+        cls
+        echo Запуск !script_name[%num%]!...
+        start "" /wait "!script[%num%]!"
+        goto menu
+    )
 ) else (
     echo Неверный выбор.
     pause
